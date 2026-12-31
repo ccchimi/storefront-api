@@ -317,10 +317,10 @@ func queryInt(r *http.Request, name string, fallback, most int64) (int64, error)
 }
 
 // page reads the cursor and the size of a list ordered from new to old.
-func page(r *http.Request) (before int64, limit int, err error) {
+func page(r *http.Request) (before, limit int64, err error) {
 	if before, err = queryInt(r, "before", math.MaxInt64, math.MaxInt64); err != nil {
 		return 0, 0, err
 	}
-	n, err := queryInt(r, "limit", 25, 100)
-	return before, int(n), err
+	limit, err = queryInt(r, "limit", 25, 100)
+	return before, limit, err
 }

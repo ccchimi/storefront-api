@@ -148,7 +148,7 @@ type OrderSummary struct {
 }
 
 // Orders lists orders, newest first. Buyers see only their account's.
-func (s *Service) Orders(ctx context.Context, actor Actor, status Status, before int64, limit int) ([]OrderSummary, error) {
+func (s *Service) Orders(ctx context.Context, actor Actor, status Status, before, limit int64) ([]OrderSummary, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT o.id, o.account_id, a.name, o.status, o.reference, o.holds, o.created_at, o.submitted_at,
 		       (SELECT sum(l.unit_price * l.cases * l.pack_size)::bigint FROM order_lines l WHERE l.order_id = o.id)

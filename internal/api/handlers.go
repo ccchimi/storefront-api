@@ -55,7 +55,7 @@ func (a *API) catalog(w http.ResponseWriter, r *http.Request, actor wholesale.Ac
 		return err
 	}
 	q := r.URL.Query()
-	items, err := a.svc.Catalog(r.Context(), actor, account, q.Get("search"), q.Get("after"), int(limit))
+	items, err := a.svc.Catalog(r.Context(), actor, account, q.Get("search"), q.Get("after"), limit)
 	return list(w, items, err)
 }
 

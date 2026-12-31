@@ -173,7 +173,7 @@ type Entry struct {
 }
 
 // Statement lists the entries of an account, newest first.
-func (s *Service) Statement(ctx context.Context, actor Actor, accountID, before int64, limit int) ([]Entry, error) {
+func (s *Service) Statement(ctx context.Context, actor Actor, accountID, before, limit int64) ([]Entry, error) {
 	if _, err := s.Account(ctx, actor, accountID); err != nil {
 		return nil, err
 	}

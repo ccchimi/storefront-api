@@ -69,7 +69,7 @@ func lockProducts(ctx context.Context, tx pgx.Tx, skus []string) error {
 
 // Catalog lists products with the prices of an account. Staff choose the
 // account; a buyer always gets their own.
-func (s *Service) Catalog(ctx context.Context, actor Actor, accountID int64, search, after string, limit int) ([]Item, error) {
+func (s *Service) Catalog(ctx context.Context, actor Actor, accountID int64, search, after string, limit int64) ([]Item, error) {
 	accountID, err := s.resolveAccount(ctx, actor, accountID)
 	if err != nil {
 		return nil, err
