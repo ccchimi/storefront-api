@@ -1,312 +1,222 @@
-package api_test
+package api
 
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	_ "github.com/ncruces/go-sqlite3/driver"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/ccchimi/storefront-api/internal/api"
-	"github.com/ccchimi/storefront-api/internal/email"
-	"github.com/ccchimi/storefront-api/internal/payment"
-	"github.com/ccchimi/storefront-api/internal/store"
-)
-
-// Seeded product IDs used across the tests.
-const (
-	keyboard    = 1  // $89.99, 25 in stock
-	waterBottle = 10 // $19.99, 100 in stock
-	chair       = 14 // $349.00, 5 in stock
-	hoodie      = 22 // $64.00, 1 in stock
+	"github.com/ccchimi/storefront-api/internal/testdb"
+	"github.com/ccchimi/storefront-api/internal/wholesale"
 )
 
 const (
-	alice = "alice@storefront.test"
-	bob   = "bob@storefront.test"
-	carol = "carol@storefront.test"
-	dave  = "dave@storefront.test"
-	erin  = "erin@storefront.test"
+	ceibo   = "compras@elceibo.test"
+	rosa    = "rosa@donarosa.test"
+	litoral = "compras@litoral.test"
+	sales   = "ventas@distribuidora.test"
+	depot   = "deposito@distribuidora.test"
+	admin   = "admin@distribuidora.test"
 )
 
-// fakeGateway records charges and can be told to decline or to be slow.
-type fakeGateway struct {
-	mu      sync.Mutex
-	charges []payment.Charge
-	refunds []string
-
-	decline atomic.Bool
-	latency atomic.Int64 // nanoseconds
-}
-
-func (g *fakeGateway) Charge(ctx context.Context, c payment.Charge) (string, error) {
-	if d := time.Duration(g.latency.Load()); d > 0 {
-		select {
-		case <-time.After(d):
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-	if g.decline.Load() {
-		return "", payment.ErrDeclined
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.charges = append(g.charges, c)
-	return fmt.Sprintf("ch_test_%d", len(g.charges)), nil
-}
-
-func (g *fakeGateway) Refund(_ context.Context, id string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.refunds = append(g.refunds, id)
-	return nil
-}
-
-func (g *fakeGateway) chargeCount() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return len(g.charges)
-}
-
-// fakeMailer records delivered messages after an optional delay.
-type fakeMailer struct {
-	mu      sync.Mutex
-	sent    []email.Message
-	latency time.Duration
-}
-
-func (m *fakeMailer) Send(ctx context.Context, msg email.Message) error {
-	if m.latency > 0 {
-		select {
-		case <-time.After(m.latency):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sent = append(m.sent, msg)
-	return nil
-}
-
-func (m *fakeMailer) delivered() []email.Message {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]email.Message(nil), m.sent...)
-}
-
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
-}
-
-// env is a running API backed by a fresh database in a temp dir.
 type env struct {
 	t      *testing.T
-	dbPath string
-	app    *api.App
-	srv    *httptest.Server
-	db     *sql.DB // separate handle for assertions
-	pay    *fakeGateway
-	mail   *fakeMailer
-	clock  *clock
-	closed bool
+	pool   *pgxpool.Pool
+	svc    *wholesale.Service
+	url    string
+	offset atomic.Int64 // how far the clock was moved
+	keys   atomic.Int64
+	tokens sync.Map
 }
 
-func newEnv(t *testing.T) *env {
-	t.Helper()
-	e := &env{
-		t:      t,
-		dbPath: filepath.Join(t.TempDir(), "test.db"),
-		pay:    &fakeGateway{},
-		mail:   &fakeMailer{},
-		clock:  &clock{t: time.Now().UTC()},
-	}
-	e.start()
+type body = map[string]any
 
-	db, err := sql.Open("sqlite3", e.dbPath)
-	if err != nil {
+func setup(t *testing.T) *env {
+	t.Parallel()
+	e := &env{t: t, pool: testdb.New(t)}
+	e.svc = wholesale.New(e.pool, wholesale.Config{HashIterations: 10, Now: func() time.Time {
+		return time.Now().Add(time.Duration(e.offset.Load()))
+	}})
+	if err := e.svc.Seed(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	e.db = db
+	initial := e.shelf()
+	srv := httptest.NewServer(New(e.svc, slog.New(slog.NewTextHandler(io.Discard, nil)), prometheus.NewRegistry()).Handler())
+	e.url = srv.URL
 	t.Cleanup(func() {
-		e.stop()
-		db.Close()
+		srv.Close()
+		e.checkInvariants(initial)
 	})
 	return e
 }
 
-func (e *env) start() {
-	e.t.Helper()
-	app, err := api.New(context.Background(), api.Config{
-		DBPath:             e.dbPath,
-		Payments:           e.pay,
-		Email:              e.mail,
-		Now:                e.clock.Now,
-		PasswordIterations: 1000, // keep tests fast; production uses the default
-	})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	e.app = app
-	e.srv = httptest.NewServer(app.Handler())
-	e.closed = false
+func (e *env) shelf() int {
+	return e.number(`SELECT sum(on_hand) FROM products`)
 }
 
-// stop shuts the server down and closes the App, which waits for emails.
-func (e *env) stop() {
-	if e.closed {
-		return
+// checkInvariants runs after every test, whatever it was about.
+func (e *env) checkInvariants(initial int) {
+	if n := e.number(`
+		SELECT count(*) FROM products p WHERE reserved <> (
+			SELECT coalesce(sum(l.cases - l.shipped - l.dropped), 0) FROM order_lines l JOIN orders o ON o.id = l.order_id
+			WHERE l.sku = p.sku AND o.status IN ('pending_approval', 'approved', 'partially_shipped'))`); n != 0 {
+		e.t.Errorf("%d products have reserved stock that no order explains", n)
 	}
-	e.closed = true
-	e.srv.Close()
-	if err := e.app.Close(); err != nil {
-		e.t.Errorf("close app: %v", err)
+	if moved := e.number(`SELECT coalesce(sum(cases), 0) FROM stock_movements`); e.shelf() != initial+moved {
+		e.t.Errorf("stock changed by %d but the movements add up to %d", e.shelf()-initial, moved)
+	}
+	if n := e.number(`
+		SELECT count(*) FROM orders o WHERE
+			coalesce((SELECT sum(l.shipped * l.pack_size * l.unit_price) FROM order_lines l WHERE l.order_id = o.id), 0)
+			<> coalesce((SELECT sum(amount) FROM account_entries e WHERE e.order_id = o.id AND kind = 'charge'), 0)`); n != 0 {
+		e.t.Errorf("%d orders were charged a different amount than what was shipped", n)
 	}
 }
 
-// restart simulates a process restart against the same database file.
-func (e *env) restart() {
-	e.t.Helper()
-	e.stop()
-	e.start()
-}
-
-type result struct {
-	status int
-	header http.Header
-	raw    []byte
-	body   map[string]any
-}
-
-func (r result) errorCode() string {
-	errObj, _ := r.body["error"].(map[string]any)
-	code, _ := errObj["code"].(string)
-	return code
-}
-
-func (r result) fields() map[string]any {
-	errObj, _ := r.body["error"].(map[string]any)
-	f, _ := errObj["fields"].(map[string]any)
-	return f
-}
-
-// do sends a request. body may be nil, a string (sent verbatim) or any value
-// to be JSON-encoded. Extra headers come in name/value pairs.
-func (e *env) do(method, path, token string, body any, headers ...string) result {
-	e.t.Helper()
-	var reader io.Reader
-	switch b := body.(type) {
-	case nil:
-	case string:
-		reader = bytes.NewBufferString(b)
-	default:
-		data, err := json.Marshal(b)
-		if err != nil {
-			e.t.Fatal(err)
-		}
-		reader = bytes.NewReader(data)
-	}
-	req, err := http.NewRequest(method, e.srv.URL+path, reader)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	for i := 0; i+1 < len(headers); i += 2 {
-		req.Header.Set(headers[i], headers[i+1])
-	}
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		e.t.Fatalf("%s %s: %v", method, path, err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	res := result{status: resp.StatusCode, header: resp.Header, raw: raw}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &res.body)
-	}
-	return res
-}
-
-func (e *env) login(emailAddr string) string {
-	e.t.Helper()
-	res := e.do("POST", "/api/auth/login", "", map[string]any{"email": emailAddr, "password": store.DemoPassword})
-	if res.status != http.StatusOK {
-		e.t.Fatalf("login %s: status %d, body %s", emailAddr, res.status, res.raw)
-	}
-	return res.body["token"].(string)
-}
-
-func (e *env) addToCart(token string, productID, qty int) {
-	e.t.Helper()
-	res := e.do("POST", "/api/cart/items", token, map[string]any{"product_id": productID, "quantity": qty})
-	if res.status != http.StatusOK {
-		e.t.Fatalf("add to cart: status %d, body %s", res.status, res.raw)
-	}
-}
-
-func (e *env) checkout(token string, headers ...string) result {
-	e.t.Helper()
-	return e.do("POST", "/api/checkout", token, nil, headers...)
-}
-
-func (e *env) count(query string, args ...any) int {
+func (e *env) number(sql string, args ...any) int {
 	e.t.Helper()
 	var n int
-	if err := e.db.QueryRow(query, args...).Scan(&n); err != nil {
-		e.t.Fatalf("%s: %v", query, err)
+	if err := e.pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		e.t.Fatal(err)
 	}
 	return n
 }
 
-func (e *env) stock(productID int) int {
-	return e.count(`SELECT stock FROM products WHERE id = ?`, productID)
+func (e *env) advance(d time.Duration) {
+	e.offset.Add(int64(d))
+	e.tokens.Clear()
 }
 
-func (e *env) setStock(productID, stock int) {
+type response struct {
+	status int
+	header http.Header
+	body   body
+}
+
+func (r response) code() string { s, _ := r.body["code"].(string); return s }
+func (r response) id() int      { return int(r.body["id"].(float64)) }
+func (r response) items() []any { return r.body["items"].([]any) }
+
+func (e *env) send(token, key, method, path string, in any) response {
 	e.t.Helper()
-	if _, err := e.db.Exec(`UPDATE products SET stock = ? WHERE id = ?`, stock, productID); err != nil {
+	raw, isRaw := in.(string)
+	if !isRaw && in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		raw = string(b)
+	}
+	req, err := http.NewRequest(method, e.url+path, bytes.NewBufferString(raw))
+	if err != nil {
 		e.t.Fatal(err)
 	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Error(err)
+		return response{body: body{}}
+	}
+	defer func() { _ = res.Body.Close() }()
+	out := response{status: res.StatusCode, header: res.Header, body: body{}}
+	if b, _ := io.ReadAll(res.Body); len(b) > 0 && json.Unmarshal(b, &out.body) != nil {
+		out.body["raw"] = string(b)
+	}
+	return out
 }
 
-func (e *env) cartSize(token string) int {
+func (e *env) token(email string) string {
 	e.t.Helper()
-	res := e.do("GET", "/api/cart", token, nil)
-	return len(res.body["items"].([]any))
+	if t, ok := e.tokens.Load(email); ok {
+		return t.(string)
+	}
+	r := e.send("", "", "POST", "/v2/sessions", body{"email": email, "password": wholesale.DemoPassword})
+	if r.status != 201 {
+		e.t.Fatalf("login as %s: %d %v", email, r.status, r.body)
+	}
+	e.tokens.Store(email, r.body["token"])
+	return r.body["token"].(string)
 }
 
-func expectStatus(t *testing.T, res result, want int) {
+// do sends a request with a fresh idempotency key.
+func (e *env) do(as, method, path string, in any) response {
+	e.t.Helper()
+	return e.send(e.token(as), "test-key-"+itoa(int(e.keys.Add(1))), method, path, in)
+}
+
+func (e *env) must(status int, as, method, path string, in any) response {
+	e.t.Helper()
+	r := e.do(as, method, path, in)
+	if r.status != status {
+		e.t.Fatalf("%s %s: got %d %v, want %d", method, path, r.status, r.body, status)
+	}
+	return r
+}
+
+func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+func order(id int, action string) string {
+	if action != "" {
+		action = "/" + action
+	}
+	return "/v2/orders/" + itoa(id) + action
+}
+
+func lines(pairs ...any) []body {
+	var out []body
+	for i := 0; i < len(pairs); i += 2 {
+		out = append(out, body{"sku": pairs[i], "cases": pairs[i+1]})
+	}
+	return out
+}
+
+func (e *env) draft(as string, pairs ...any) int {
+	e.t.Helper()
+	return e.must(201, as, "POST", "/v2/orders", body{"lines": lines(pairs...)}).id()
+}
+
+func (e *env) submitted(as, wantStatus string, pairs ...any) response {
+	e.t.Helper()
+	r := e.must(200, as, "POST", order(e.draft(as, pairs...), "submit"), body{})
+	if r.body["status"] != wantStatus {
+		e.t.Fatalf("order is %v with holds %v, want %s", r.body["status"], r.body["holds"], wantStatus)
+	}
+	return r
+}
+
+func (e *env) account(as string) body {
+	e.t.Helper()
+	id := int(e.must(200, as, "GET", "/v2/me", nil).body["account_id"].(float64))
+	return e.must(200, as, "GET", "/v2/accounts/"+itoa(id), nil).body
+}
+
+func (e *env) free(sku string) int {
+	return e.number(`SELECT on_hand - reserved FROM products WHERE sku = $1`, sku)
+}
+
+func eq(t *testing.T, what string, got, want any) {
 	t.Helper()
-	if res.status != want {
-		t.Fatalf("status = %d, want %d (body: %s)", res.status, want, res.raw)
+	if got != want {
+		t.Errorf("%s: got %v, want %v", what, got, want)
 	}
 }
+
+// discard is a registry for tests that don't look at metrics.
+type discard struct{ prometheus.Registerer }
+
+func (discard) MustRegister(...prometheus.Collector) {}

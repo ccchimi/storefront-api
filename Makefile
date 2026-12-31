@@ -1,7 +1,12 @@
-.PHONY: run build test race cover vet fmt docker
+.PHONY: up demo build test race cover vet fmt docker
 
-run:
-	go run ./cmd/storefront
+export TEST_DATABASE_URL ?= postgres://storefront:development-only@127.0.0.1:5433/storefront?sslmode=disable
+
+up:
+	docker compose up -d --build
+
+demo:
+	go run ./cmd/demo
 
 build:
 	go build -o bin/storefront ./cmd/storefront

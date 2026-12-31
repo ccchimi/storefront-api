@@ -10,6 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # only used to publish the coverage badge from main
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
 
@@ -27,6 +34,8 @@ jobs:
       # cover most of internal/store, for example). covdata merges the runs
       # properly; a plain -coverprofile would report those packages as 0%.
       - name: Test with the race detector and coverage
+        env:
+          TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres?sslmode=disable
         run: |
           mkdir -p coverage
           go test -race -count=1 -cover -coverpkg=./internal/... ./... -args -test.gocoverdir="$PWD/coverage"

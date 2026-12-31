@@ -7,6 +7,33 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-31
+
+The project is now an ordering API for a wholesale distributor. It shares almost no code with 1.x, and neither the API nor the database is compatible.
+
+### Added
+
+- Customer accounts with a CUIT, a price list, a credit limit and payment terms.
+- List discounts, negotiated prices and volume discounts. Stock and orders are in whole cases.
+- Orders that go from draft to approval, partial shipments and returns, with stock reserved on submission.
+- Credit check on submission; orders over the limit or from accounts with overdue balance wait for approval.
+- Account statements: charges on shipment, payments and credits for returns.
+- Roles for buyers, sales, warehouse and administration.
+- Signed webhooks, delivered from an outbox with retries.
+- PostgreSQL with versioned migrations, Prometheus metrics, JSON logs and an OpenAPI 3.1 contract.
+- `migrate` and `seed` commands.
+
+### Changed
+
+- Amounts are decimal strings and errors follow RFC 9457.
+- Login throttling lives in the database, so it holds across instances.
+
+### Removed
+
+- The retail cart and checkout, simulated card payments and emails, and SQLite.
+
+### Before the rewrite
+
 ### Added
 
 - This changelog.
@@ -45,5 +72,6 @@ First release.
 - CI with formatting, vet, race-detector tests and a coverage badge; a Docker workflow that builds and smoke-tests the image.
 - Release binaries for Linux, macOS and Windows with SHA-256 checksums.
 
-[Unreleased]: https://github.com/ccchimi/storefront-api/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/ccchimi/storefront-api/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/ccchimi/storefront-api/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/ccchimi/storefront-api/releases/tag/v1.0.0

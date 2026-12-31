@@ -1,21 +1,30 @@
 package money
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
-func TestString(t *testing.T) {
-	cases := map[Cents]string{0: "0.00", 5: "0.05", 1999: "19.99", 5997: "59.97", -250: "-2.50"}
-	for in, want := range cases {
-		if got := in.String(); got != want {
-			t.Errorf("Cents(%d).String() = %q, want %q", in, got, want)
+func TestParse(t *testing.T) {
+	for in, want := range map[string]Cents{"0": 0, "12": 1200, "12.5": 1250, "19.99": 1999, "0.01": 1, "999999999999999.99": 99999999999999999} {
+		if got, err := Parse(in); err != nil || got != want {
+			t.Errorf("Parse(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", ".5", "1.", "1.234", "-1", "+1", "1e3", "1,5", " 1", "١", "9999999999999999"} {
+		if got, err := Parse(in); err == nil {
+			t.Errorf("Parse(%q) = %d, want an error", in, got)
 		}
 	}
 }
 
-func TestFromFloatRoundsInsteadOfTruncating(t *testing.T) {
-	if got := FromFloat(19.99); got != 1999 {
-		t.Fatalf("FromFloat(19.99) = %d, want 1999", got)
+func TestJSON(t *testing.T) {
+	b, err := json.Marshal([]Cents{5, -123456})
+	if err != nil || string(b) != `["0.05","-1234.56"]` {
+		t.Fatalf("got %s, %v", b, err)
 	}
-	if got := FromFloat(19.99).Mul(3); got != 5997 {
-		t.Fatalf("3 x 19.99 = %d cents, want 5997", got)
+	var c Cents
+	if err := json.Unmarshal([]byte(`12.5`), &c); err == nil {
+		t.Error("a JSON number was accepted as an amount")
 	}
 }

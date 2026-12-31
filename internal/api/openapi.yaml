@@ -1,0 +1,1185 @@
+openapi: 3.1.0
+info:
+  title: Storefront wholesale API
+  version: 2.0.0
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8000
+security:
+- bearer: []
+paths:
+  /health/live:
+    get:
+      summary: The process is up
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                required:
+                - status
+        default:
+          $ref: '#/components/responses/Problem'
+  /health/ready:
+    get:
+      summary: The database answers
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                required:
+                - status
+        default:
+          $ref: '#/components/responses/Problem'
+  /openapi.yaml:
+    get:
+      summary: This document
+      security: []
+      responses:
+        '200':
+          description: OK
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/sessions:
+    post:
+      summary: Log in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+              required:
+              - email
+              - password
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/sessions/current:
+    delete:
+      summary: Log out
+      responses:
+        '204':
+          description: OK
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/me:
+    get:
+      summary: Who the token belongs to
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/catalog:
+    get:
+      summary: Products with the prices of an account
+      description: 'Roles: buyer, sales, admin.'
+      parameters:
+      - name: search
+        in: query
+        schema:
+          type: string
+      - name: after
+        in: query
+        schema:
+          type: string
+        description: SKU of the last product of the previous page.
+      - name: account_id
+        in: query
+        schema:
+          type: integer
+        description: Required for staff.
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Item'
+                required:
+                - items
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders:
+    post:
+      summary: Create a draft
+      description: 'Roles: buyer, sales, admin.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                account_id:
+                  type: integer
+                  description: Required for staff.
+                reference:
+                  type: string
+                lines:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Quantity'
+              required:
+              - lines
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+    get:
+      summary: List orders, newest first
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - draft
+          - pending_approval
+          - approved
+          - partially_shipped
+          - completed
+          - rejected
+          - cancelled
+      - name: before
+        in: query
+        schema:
+          type: integer
+        description: Only entries with a lower ID; use the last one of the previous page.
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderSummary'
+                required:
+                - items
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}:
+    get:
+      summary: Get an order
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/lines:
+    put:
+      summary: Replace the lines of a draft
+      description: 'Roles: buyer, sales, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lines:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Quantity'
+              required:
+              - lines
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/submit:
+    post:
+      summary: Freeze prices, reserve stock and check credit
+      description: 'Roles: buyer, sales, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_total:
+                  $ref: '#/components/schemas/Money'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/cancel:
+    post:
+      summary: Cancel before anything ships
+      description: 'Roles: buyer, sales, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/approve:
+    post:
+      summary: Approve an order held for credit
+      description: 'Roles: sales, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+              required:
+              - note
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/reject:
+    post:
+      summary: Reject an order held for credit
+      description: 'Roles: sales, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+              required:
+              - note
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/close:
+    post:
+      summary: Give up on what a partial order has left
+      description: 'Roles: sales, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/shipments:
+    post:
+      summary: Ship all or part of an order and charge it
+      description: 'Roles: warehouse, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lines:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Quantity'
+              required:
+              - lines
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shipment'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/orders/{id}/returns:
+    post:
+      summary: Take goods back and credit them
+      description: 'Roles: warehouse, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                restock:
+                  type: boolean
+                lines:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Quantity'
+              required:
+              - reason
+              - restock
+              - lines
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credit'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/accounts:
+    get:
+      summary: List accounts
+      description: 'Roles: sales, admin.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Account'
+                required:
+                - items
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: Open an account
+      description: 'Roles: admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                tax_id:
+                  type: string
+                price_list:
+                  type: string
+                payment_days:
+                  type: integer
+                credit_limit:
+                  $ref: '#/components/schemas/Money'
+              required:
+              - name
+              - tax_id
+              - price_list
+              - payment_days
+              - credit_limit
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/accounts/{id}:
+    get:
+      summary: Get an account
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/accounts/{id}/credit:
+    put:
+      summary: Change the limit or suspend
+      description: 'Roles: admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                credit_limit:
+                  $ref: '#/components/schemas/Money'
+                suspended:
+                  type: boolean
+              required:
+              - credit_limit
+              - suspended
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/accounts/{id}/statement:
+    get:
+      summary: Charges, payments and credits
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: before
+        in: query
+        schema:
+          type: integer
+        description: Only entries with a lower ID; use the last one of the previous page.
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Entry'
+                required:
+                - items
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/accounts/{id}/payments:
+    post:
+      summary: Record a payment
+      description: 'Roles: sales, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  $ref: '#/components/schemas/Money'
+                detail:
+                  type: string
+              required:
+              - amount
+              - detail
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/stock:
+    get:
+      summary: Stock of every product, in cases
+      description: 'Roles: warehouse, sales, admin.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Stock'
+                required:
+                - items
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/stock/receipts:
+    post:
+      summary: Receive goods from a supplier
+      description: 'Roles: warehouse, admin.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                detail:
+                  type: string
+                lines:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Quantity'
+              required:
+              - detail
+              - lines
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Stock'
+                required:
+                - items
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/price-lists/{code}/prices/{sku}:
+    put:
+      summary: Agree a price
+      description: 'Roles: admin.'
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sku
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                price:
+                  $ref: '#/components/schemas/Money'
+              required:
+              - price
+      responses:
+        '204':
+          description: OK
+        default:
+          $ref: '#/components/responses/Problem'
+  /v2/users:
+    post:
+      summary: Give someone access
+      description: 'Roles: admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                name:
+                  type: string
+                password:
+                  type: string
+                  minLength: 12
+                role:
+                  type: string
+                  enum:
+                  - buyer
+                  - sales
+                  - warehouse
+                  - admin
+                account_id:
+                  type: integer
+              required:
+              - email
+              - name
+              - password
+              - role
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 100
+      description: Repeating a request with the same key returns the first response. Kept for 7 days.
+  responses:
+    Problem:
+      description: What went wrong
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Money:
+      type: string
+      pattern: ^-?\d+\.\d{2}$
+      description: Pesos, net of VAT. Requests also accept 0 or 1 decimals.
+      example: '1234.50'
+    Quantity:
+      type: object
+      properties:
+        sku:
+          type: string
+        cases:
+          type: integer
+          minimum: 1
+          maximum: 10000
+      required:
+      - sku
+      - cases
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum:
+          - buyer
+          - sales
+          - warehouse
+          - admin
+        account_id:
+          type: integer
+      required:
+      - id
+      - email
+      - name
+      - role
+    Session:
+      type: object
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/User'
+      required:
+      - token
+      - expires_at
+      - user
+    Item:
+      type: object
+      properties:
+        sku:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        pack_size:
+          type: integer
+        unit_price:
+          $ref: '#/components/schemas/Money'
+        case_price:
+          $ref: '#/components/schemas/Money'
+        volume_discounts:
+          type: array
+          items:
+            type: object
+            properties:
+              min_cases:
+                type: integer
+              discount_bp:
+                type: integer
+            required:
+            - min_cases
+            - discount_bp
+        available_cases:
+          type: integer
+      required:
+      - sku
+      - name
+      - category
+      - pack_size
+      - unit_price
+      - case_price
+      - volume_discounts
+      - available_cases
+    Line:
+      type: object
+      properties:
+        sku:
+          type: string
+        name:
+          type: string
+        cases:
+          type: integer
+        pack_size:
+          type: integer
+        unit_price:
+          $ref: '#/components/schemas/Money'
+        discount_bp:
+          type: integer
+        subtotal:
+          $ref: '#/components/schemas/Money'
+        shipped:
+          type: integer
+        dropped:
+          type: integer
+        returned:
+          type: integer
+      required:
+      - sku
+      - name
+      - cases
+      - pack_size
+      - unit_price
+      - discount_bp
+      - subtotal
+      - shipped
+      - dropped
+      - returned
+    Order:
+      type: object
+      properties:
+        id:
+          type: integer
+        account_id:
+          type: integer
+        status:
+          type: string
+          enum:
+          - draft
+          - pending_approval
+          - approved
+          - partially_shipped
+          - completed
+          - rejected
+          - cancelled
+        reference:
+          type: string
+        holds:
+          type: array
+          items:
+            type: string
+            enum:
+            - overdue_balance
+            - over_credit_limit
+        decision_note:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        submitted_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        total:
+          $ref: '#/components/schemas/Money'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
+      required:
+      - id
+      - account_id
+      - status
+      - reference
+      - holds
+      - decision_note
+      - created_at
+      - submitted_at
+      - total
+      - lines
+    OrderSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        account_id:
+          type: integer
+        account:
+          type: string
+        status:
+          type: string
+          enum:
+          - draft
+          - pending_approval
+          - approved
+          - partially_shipped
+          - completed
+          - rejected
+          - cancelled
+        reference:
+          type: string
+        holds:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        submitted_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        total:
+          anyOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+      required:
+      - id
+      - account_id
+      - account
+      - status
+      - reference
+      - holds
+      - created_at
+      - submitted_at
+      - total
+    Shipment:
+      type: object
+      properties:
+        id:
+          type: integer
+        order_id:
+          type: integer
+        amount:
+          $ref: '#/components/schemas/Money'
+        due_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Quantity'
+        order_status:
+          type: string
+          enum:
+          - draft
+          - pending_approval
+          - approved
+          - partially_shipped
+          - completed
+          - rejected
+          - cancelled
+      required:
+      - id
+      - order_id
+      - amount
+      - due_at
+      - created_at
+      - lines
+      - order_status
+    Credit:
+      type: object
+      properties:
+        order_id:
+          type: integer
+        amount:
+          $ref: '#/components/schemas/Money'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Quantity'
+        restock:
+          type: boolean
+      required:
+      - order_id
+      - amount
+      - lines
+      - restock
+    Account:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        tax_id:
+          type: string
+        price_list:
+          type: string
+        payment_days:
+          type: integer
+        suspended:
+          type: boolean
+        credit_limit:
+          $ref: '#/components/schemas/Money'
+        balance:
+          $ref: '#/components/schemas/Money'
+        overdue:
+          $ref: '#/components/schemas/Money'
+        committed:
+          $ref: '#/components/schemas/Money'
+        available:
+          $ref: '#/components/schemas/Money'
+      required:
+      - id
+      - name
+      - tax_id
+      - price_list
+      - payment_days
+      - suspended
+      - credit_limit
+      - balance
+      - overdue
+      - committed
+      - available
+    Entry:
+      type: object
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum:
+          - charge
+          - payment
+          - credit
+        amount:
+          $ref: '#/components/schemas/Money'
+        detail:
+          type: string
+        order_id:
+          type: integer
+        due_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - kind
+      - amount
+      - detail
+      - created_at
+    Stock:
+      type: object
+      properties:
+        sku:
+          type: string
+        name:
+          type: string
+        on_hand:
+          type: integer
+        reserved:
+          type: integer
+        available:
+          type: integer
+      required:
+      - sku
+      - name
+      - on_hand
+      - reserved
+      - available
+    Problem:
+      type: object
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+          description: Stable; safe to branch on.
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+        details: {}
+      required:
+      - title
+      - status
+      - code

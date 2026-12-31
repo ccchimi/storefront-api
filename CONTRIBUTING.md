@@ -12,18 +12,21 @@ Open an issue with:
 - what you expected,
 - what happened instead, including the response body and any server log lines.
 
-The version (`storefront -version`) and your OS help too.
+The version (`storefront version`) and your OS help too.
 
 ## Setting up
 
-You need Go 1.27 or newer. There's no C toolchain or database to install: SQLite comes in through a pure-Go driver.
+You need Go 1.27 or newer and Docker, for PostgreSQL.
 
 ```sh
 git clone https://github.com/ccchimi/storefront-api.git
 cd storefront-api
+docker compose up -d db
+export TEST_DATABASE_URL="postgres://storefront:development-only@127.0.0.1:5433/storefront?sslmode=disable"
 go test ./...
-go run ./cmd/storefront
 ```
+
+Without `TEST_DATABASE_URL`, the tests that need a database are skipped.
 
 The `Makefile` has shortcuts for the common tasks (`make test`, `make race`, `make cover`, `make vet`, `make fmt`).
 
@@ -45,13 +48,15 @@ The `Makefile` has shortcuts for the common tasks (`make test`, `make race`, `ma
 
 ## Guidelines
 
-- **Tests come with the change.** Behaviour that matters through the API belongs in `internal/api/api_test.go`, which runs the whole app against a real SQLite file with fake payment and email services. Small, self-contained logic can have unit tests next to it.
-- **Keep failure paths honest.** Checkout must stay all-or-nothing, stock must never go negative, and a retried request must never charge twice. If a change touches checkout, add a test for the way it could go wrong, not only the happy path.
-- **No package-level state.** Anything with state (caches, limiters, locks) lives on the `App`, so tests can run independent apps side by side.
+- **Tests come with the change.** Behaviour that matters through the API belongs in `internal/api`, where each test gets its own PostgreSQL database and stock and charges are cross-checked when it ends. Small, self-contained logic can have unit tests next to it.
+- **Keep failure paths honest.** Reserved stock must always match open orders, and a retried request must never ship or charge twice. If a change touches orders, add a test for the way it could go wrong, not only the happy path.
+- **Lock in the same order:** order, account, products by SKU. That's what keeps the API free of deadlocks.
+- **No state in memory.** Several instances have to be able to run side by side.
+- **The contract is part of the change.** Update `internal/api/openapi.yaml`; a test compares it with the code.
 - **Money is integer cents** (`money.Cents`). Don't introduce floats for amounts.
 - **SQL uses bound parameters**, never string concatenation with user input.
-- **Errors use the shared format** in `internal/api/respond.go`, and validation errors name each invalid field.
-- **Dependencies:** the project sticks to the standard library plus the SQLite driver. Please discuss a new dependency in an issue first.
+- **Errors use the shared format** from `wholesale.Error`, with a stable code.
+- **Dependencies:** the project uses the standard library, pgx and the Prometheus client. Please discuss a new dependency in an issue first.
 - **Comments explain why**, not what the next line does.
 
 ## Commit messages

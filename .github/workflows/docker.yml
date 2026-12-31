@@ -6,7 +6,6 @@ on:
     tags: ["v*"]
   pull_request:
 
-# Building and smoke-testing the image only needs to read the code.
 permissions:
   contents: read
 
@@ -16,23 +15,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build image
-        run: docker build --build-arg VERSION="${GITHUB_REF_NAME}" -t storefront-api:ci .
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
-      # Building isn't enough: start the container and make sure it actually
-      # serves requests and can write its database to the volume.
+      - name: Start everything
+        run: docker compose up -d --build
+
+      # Building isn't enough: go through a whole order against the container.
       - name: Smoke test
-        run: |
-          docker run -d --name api -p 8000:8000 -v storefront-data:/data storefront-api:ci
-          for i in $(seq 1 30); do
-            curl -fs localhost:8000/healthz && break
-            sleep 1
-          done
-          curl -fs localhost:8000/healthz
-          curl -fs "localhost:8000/api/products?q=mug"
-          curl -fs localhost:8000/api/auth/login \
-            -d '{"email": "alice@storefront.test", "password": "password123"}' > /dev/null
+        run: go run ./cmd/demo
 
-      - name: Container logs
+      - name: Scan the image
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.70.0 image \
+            --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 storefront-api-api
+
+      - name: Logs
         if: always()
-        run: docker logs api || true
+        run: docker compose logs

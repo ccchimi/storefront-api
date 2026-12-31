@@ -6,8 +6,8 @@ Security fixes go into the latest release only.
 
 | Version | Supported |
 |---------|-----------|
-| 1.x     | Yes       |
-| < 1.0   | No        |
+| 2.x     | Yes       |
+| < 2.0   | No        |
 
 ## Reporting a vulnerability
 
@@ -20,30 +20,28 @@ Either way, include:
 
 - what the problem is and what an attacker could do with it,
 - the steps or requests to reproduce it (`curl` commands are ideal),
-- the version (`storefront -version`) or commit you tested.
+- the version (`storefront version`) or commit you tested.
 
 This is a personal project maintained in spare time, so expect a first reply within a week. Once the issue is confirmed, I'll work on a fix, publish a release and credit you in the changelog, unless you'd rather stay anonymous. Please give me a reasonable chance to ship the fix before disclosing anything publicly.
 
 ## Scope
 
-In scope: anything in this repository's code, such as authentication and sessions, access to other users' data, SQL injection, ways around the rate limits, or ways to break checkout integrity (being charged without an order, overselling, double charges).
+In scope: anything in this repository's code, such as sessions, access to another account's data, actions outside a role, SQL injection, or ways to break the numbers (shipping without charging, overselling, going around the credit check).
 
 Not vulnerabilities:
 
-- **The demo accounts and their shared password** (`password123`). They're seeded on purpose so the API can be tried right away.
-- **The payment and email simulators.** They're stand-ins for real providers and never move money or send mail.
-- **Running without TLS.** The server speaks plain HTTP and expects a reverse proxy or load balancer to terminate TLS in front of it.
-- **Rate limits not shared across instances.** This is a documented limitation of the in-memory limiter (see the README).
+- **The demo users and their shared password.** They only exist after running `storefront seed`.
+- **The passwords in `docker-compose.yml`.** That file is for development.
+- **Running without TLS.** The server expects a reverse proxy in front of it.
+- **Locking someone out by failing their login on purpose.** Attempts are limited per email; see the README.
 
 ## Security measures in place
 
-For context when reviewing:
-
-- Passwords are hashed with PBKDF2-SHA256 (600,000 iterations, random salt per user) and compared in constant time.
-- Session tokens are random, and only their SHA-256 hash is stored, so a database leak doesn't expose live sessions.
-- Login failures are limited per email; the same error is returned for an unknown email and a wrong password.
-- All SQL uses bound parameters, and `LIKE` wildcards in search terms are escaped.
-- Orders belonging to another user return `404`, so their existence isn't revealed.
-- Request bodies are capped at 1 MB, and the server has read, write and idle timeouts.
-- The Docker image is static, distroless and runs as a non-root user.
-- CodeQL scans the code on every push and weekly, and Dependabot watches the dependencies for known vulnerabilities.
+- Passwords are hashed with PBKDF2-SHA256 (600,000 iterations, a salt per user) and compared in constant time.
+- Only the SHA-256 of a session token is stored. Sessions last 12 hours.
+- Login attempts are counted before the password is checked, so parallel guesses can't get around the limit. An unknown email takes as long to answer as a wrong password.
+- Another account's orders and statements answer `404`, the same as if they didn't exist.
+- All SQL uses bound parameters. Bodies are limited to 256 KB and unknown fields are refused.
+- Webhooks are signed with HMAC-SHA256 over the date and the body, and don't follow redirects.
+- The image is static, distroless and runs as a non-root user.
+- CodeQL runs on every push, Trivy scans the image, and Dependabot watches the dependencies.

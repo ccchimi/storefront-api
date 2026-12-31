@@ -21,7 +21,7 @@ body:
       label: Steps to reproduce
       description: Ideally the exact requests, as `curl` commands, starting from a fresh database.
       placeholder: |
-        1. curl -s localhost:8000/api/auth/login -d '{"email": "alice@storefront.test", "password": "password123"}'
+        1. curl -s localhost:8000/v2/sessions -d '{"email": "compras@elceibo.test", "password": "demo-mayorista"}'
         2. ...
       render: shell
     validations:
@@ -47,8 +47,8 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `storefront -version`, or the commit you built from.
-      placeholder: v1.0.0
+      description: Output of `storefront version`, or the commit you built from.
+      placeholder: v2.0.0
     validations:
       required: true
 

@@ -1,0 +1,43 @@
+# Development only: the passwords are public.
+x-app: &app
+  build: .
+  environment: &env
+    DATABASE_URL: postgres://storefront:development-only@db:5432/storefront?sslmode=disable
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: storefront
+      POSTGRES_PASSWORD: development-only
+      POSTGRES_DB: storefront
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "storefront"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  seed:
+    <<: *app
+    command: ["seed"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  api:
+    <<: *app
+    environment:
+      <<: *env
+      METRICS_ADDR: ":9100"
+    ports: ["127.0.0.1:8000:8000", "127.0.0.1:9100:9100"]
+    depends_on:
+      seed: { condition: service_completed_successfully }
+
+volumes:
+  data:
